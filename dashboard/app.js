@@ -128,11 +128,17 @@
     if (params.get('q')) state.q = params.get('q');
     if (params.get('p')) state.selected = params.get('p');
     if (params.get('category')) state.category = params.get('category');
+    if (params.get('chain')) state.chain = params.get('chain');
+    if (params.get('scope') && ['all', 'watchlist', 'early'].indexOf(params.get('scope')) >= 0) state.scope = params.get('scope');
+    if (params.get('tab') && ['pre-token', 'live'].indexOf(params.get('tab')) >= 0) state.tab = params.get('tab');
   }
   function writeHash() {
     var params = new URLSearchParams();
     if (state.q) params.set('q', state.q);
     if (state.category !== 'all') params.set('category', state.category);
+    if (state.chain !== 'all') params.set('chain', state.chain);
+    if (state.scope !== 'all') params.set('scope', state.scope);
+    if (state.tab !== 'pre-token') params.set('tab', state.tab);
     if (state.selected) params.set('p', state.selected);
     var next = params.toString();
     if (next) window.history.replaceState(null, '', '#' + next);
@@ -155,7 +161,8 @@
     var key = state.sort;
     return list.slice().sort(function (a, b) {
       var av, bv;
-      if (key === 'name') { av = a.name.toLowerCase(); bv = b.name.toLowerCase(); }
+      if (key === 'rank') { av = a.rank; bv = b.rank; }
+      else if (key === 'name') { av = a.name.toLowerCase(); bv = b.name.toLowerCase(); }
       else if (key === 'tvl') { av = a.tvl_usd; bv = b.tvl_usd; }
       else if (key === 'growth') { av = a.change_7d === null ? -Infinity : a.change_7d; bv = b.change_7d === null ? -Infinity : b.change_7d; }
       else if (key === 'age') { av = a.age_days === null ? Infinity : a.age_days; bv = b.age_days === null ? Infinity : b.age_days; }
@@ -237,10 +244,10 @@
       return el('div', { class: 'panel' }, el('div', { class: 'empty' },
         el('h2', { text: 'No protocol matches that filter' }),
         el('p', { text: 'Clear the search or pick another category to see the board again.' }),
-        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; writeHash(); render(); } })
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; state.scope = 'all'; state.tab = 'pre-token'; writeHash(); render(); } })
       ));
     }
-    var max = list[0].implied_value_usd || 1;
+    var max = list.reduce(function (m, r) { return Math.max(m, r.implied_value_usd || 0); }, 1);
     var tbody = el('tbody');
     list.forEach(function (r) {
       var growth = r.change_7d === null ? 'n/a' : fmtPct(r.change_7d);
@@ -251,7 +258,7 @@
         onclick: function () { openDetail(r.slug); },
         onkeydown: function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(r.slug); } }
       },
-        el('td', { class: 'num', text: String(r.rank) }),
+        el('td', { class: 'num rank' + (r.rank <= 3 ? ' rank-top rank-' + r.rank : ''), text: String(r.rank) }),
         el('td', null, el('div', { class: 'name' },
           el('b', { text: r.name }),
           el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') })
@@ -272,7 +279,7 @@
         el('table', null,
           el('caption', { class: 'sub', text: 'Pre-token protocols, strongest implied value first. Select a row for its model and farm plan.' }),
           el('thead', null, el('tr', null,
-            sortHeader('implied', 'Rank'),
+            sortHeader('rank', 'Rank'),
             sortHeader('name', 'Protocol'),
             sortHeader('tvl', 'TVL'),
             sortHeader('growth', '7d'),
@@ -287,13 +294,28 @@
   }
 
   function liveTable() {
+    var q = state.q.trim().toLowerCase();
+    var liveList = DATA.live.filter(function (r) {
+      if (state.category !== 'all' && r.category !== state.category) return false;
+      if (state.chain !== 'all' && (!r.chains || r.chains.indexOf(state.chain) < 0)) return false;
+      if (!q) return true;
+      var hay = [r.name, r.slug, r.category, (r.chains || []).join(' ')].join(' ').toLowerCase();
+      return hay.indexOf(q) >= 0;
+    });
+    if (liveList.length === 0) {
+      return el('div', { class: 'panel' }, el('div', { class: 'empty' },
+        el('h2', { text: 'No live-token protocol matches that filter' }),
+        el('p', { text: 'Clear the search or pick another category to see the live list again.' }),
+        el('button', { class: 'button primary', type: 'button', text: 'Clear filters', onclick: function () { state.q = ''; state.category = 'all'; state.chain = 'all'; writeHash(); render(); } })
+      ));
+    }
     var tbody = el('tbody');
-    DATA.live.forEach(function (r) {
+    liveList.forEach(function (r) {
       tbody.appendChild(el('tr', null,
         el('td', { class: 'num', text: 'live' }),
         el('td', null, el('div', { class: 'name' }, el('b', { text: r.name }), el('span', { class: 'sub', text: (r.category || 'Other') + ' on ' + (r.chains && r.chains.length ? r.chains.slice(0, 2).join(', ') : 'an unnamed chain') }))),
         el('td', { class: 'num', text: fmtUsd(r.tvl_usd) }),
-        el('td', { class: 'num ' + (r.change_7d !== null && r.change_7d >= 0 ? 'pos' : 'neg'), text: fmtPct(r.change_7d) }),
+        el('td', { class: 'num ' + (r.change_7d === null ? '' : r.change_7d >= 0 ? 'pos' : 'neg'), text: fmtPct(r.change_7d) }),
         el('td', { class: 'num', text: fmtUsd(r.mcap_usd) }),
         el('td', null, el('span', { class: 'status', text: 'already trades' }))
       ));
@@ -319,7 +341,7 @@
       el('div', { class: 'formula' },
         'implied = round( tvl_usd x peer_multiple x (tvl_usd / $100M)^-' + m.sublinear_exponent + ' x (1 + clamp(change_7d, ' + m.growth_floor + ', ' + m.growth_cap + ') / 100 x ' + m.growth_weight + ') x min(1, ' + m.maturity_floor + ' + ' + m.maturity_range + ' x ln(1 + age_days) / ln(1 + ' + m.maturity_days + ')) x chain_multiplier )'
       ),
-      el('p', { class: 'sub', text: 'Peer multiple: the median market-cap/TVL of live-token protocols in the same category, shrunk toward the global median (0.19) and clamped to [' + m.peer_floor + ', ' + m.peer_cap + ']. A category with fewer than 3 live comparables falls back to the global median, so one outlier cannot set the price. TVL is sublinear, so the biggest protocol does not win by size alone. Age is log-age: how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Chain multiplier is 1.05 on 3+ chains, 0.95 on one chain. Total implied value across the board is ' + fmtUsd(total) + '; the median row is ' + fmtUsd(med) + '.' })
+      el('p', { class: 'sub', text: 'Peer multiple: the median market-cap/TVL of live-token protocols in the same category, shrunk toward the global median (0.186) and clamped to [' + m.peer_floor + ', ' + m.peer_cap + ']. A category with fewer than 3 live comparables falls back to the global median, so one outlier cannot set the price. TVL is sublinear, so the biggest protocol does not win by size alone. Age is log-age: how long it has run with no token; an unlisted age uses ' + m.unknown_age_days + ' days. Chain multiplier is 1.05 on 3+ chains, 0.95 on one chain. Total implied value across the board is ' + fmtUsd(total) + '; the median row is ' + fmtUsd(med) + '.' })
     );
   }
 
@@ -373,6 +395,11 @@
   }
 
   function render() {
+    // Typing in search rebuilds the controls: keep the caret where the user was,
+    // otherwise only one character can be typed at a time.
+    var active = document.activeElement;
+    var wasSearch = active && active.id === 'q';
+    var caret = wasSearch ? active.selectionStart : null;
     app.textContent = '';
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
@@ -383,6 +410,10 @@
     app.appendChild(shell);
     app.setAttribute('aria-busy', 'false');
     if (!dialog.isConnected) app.appendChild(dialog);
+    if (wasSearch) {
+      var q = document.getElementById('q');
+      if (q) { q.focus(); try { q.setSelectionRange(caret, caret); } catch (e) {} }
+    }
     if (state.selected) openDetail(state.selected);
   }
 
