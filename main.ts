@@ -1,17 +1,27 @@
-// A working token-radar-01 entry (Node 22, standard library only).
+// Token Radar: the entrypoint (Node 22, standard library only).
 //
-// The program reads the sealed snapshot from /input/snapshot.json (or --input <file|dir>), scores every
-// pre-token protocol with the model in lib/model.ts, writes the ranked board to /output/board.json, and
-// copies this repository's dashboard/ and screenshots/ to /output. Last, it writes /output/dossier.json,
-// the summary the judge reads, with the vendored make.fun library.
+// What this file does, in order:
+//   1. Reads the sealed DefiLlama snapshot, from /input/snapshot.json by
+//      default, or from wherever --input points (a snapshot file or the
+//      directory that holds one).
+//   2. Scores every pre-token protocol with the radar-2 model in
+//      lib/model.ts, producing the ranked board.
+//   3. Writes board.json and data.js into the output directory, copies
+//      dashboard/ and screenshots/ there, and writes dossier.json last —
+//      the dossier is rebuilt from the output directory by the judge, so
+//      it has to be the final write.
+//   4. Prints a two-line summary of what was scored and written.
 //
-// The dashboard is a static page, no framework and no network: dashboard/index.html, dashboard/app.css
-// and dashboard/app.js read /output/data.js, which this program writes from the same board. A starting
-// point, not a winner: it covers the watchlist, states the model and gives every protocol a farm plan.
-// Change the model, the page or the plan; keep the gate's shape.
+// The dashboard itself is a static page (dashboard/index.html,
+// dashboard/app.css, dashboard/app.js). It needs no network: it reads
+// data.js, which step 3 writes from the same board the page shows.
 //
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for
+// /output. To run it here:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input ../input/snapshot.json
+//
+// The gate's own caps live in reference/gate.json. The text cap shapes the
+// dossier's size; the screenshot cap refuses a board with too few images.
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,73 +29,97 @@ import { fileURLToPath } from 'node:url';
 import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
+// Where this file lives, so the dashboard and screenshots copy from the
+// repository no matter which directory the command runs in.
+const repoRoot = fileURLToPath(new URL('.', import.meta.url));
 
-/** The scorer's own caps (reference/gate.json): the text cap shapes the bytes, the rest refuse. */
-const TEXT_MAX_BYTES = 65_536;
-const SCREENSHOT_CAPS = { max: 4, max_bytes: 524_288 };
-const IMAGE_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+// Caps the gate enforces on the dossier we hand in.
+const DOSSIER_TEXT_MAX_BYTES = 65_536;
+const SCREENSHOT_LIMITS = { max: 4, max_bytes: 524_288 };
+const DOSSIER_DASHBOARD_LIMITS = { max_files: 400, max_bytes: 4_194_304 };
+const SCREENSHOT_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
+const MIN_SCREENSHOTS = 3;
 
-/** --name <value> out of the arguments, or the fallback. */
-function arg(name: string, fallback: string): string {
-  const at = process.argv.indexOf(`--${name}`);
-  if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1]!;
-  const withEquals = process.argv.find((a) => a.startsWith(`--${name}=`));
-  return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
+// Pulls `--name value` or `--name=value` out of the process arguments,
+// falling back when the flag is absent entirely.
+function flagValue(name: string, fallback: string): string {
+  const argv = process.argv;
+  const spaced = argv.indexOf(`--${name}`);
+  if (spaced >= 0 && spaced + 1 < argv.length) return argv[spaced + 1]!;
+  const joined = argv.find((part) => part.startsWith(`--${name}=`));
+  if (joined === undefined) return fallback;
+  return joined.slice(name.length + 3);
 }
 
-const inputArg = arg('input', '/input');
-const inputFile = inputArg.endsWith('.json') ? inputArg : join(inputArg, 'snapshot.json');
-if (!existsSync(inputFile)) {
-  process.stderr.write(`token radar: no snapshot at ${inputFile}: pass --input <snapshot.json|directory> or mount the sealed /input\n`);
-  process.exit(2);
+function fail(message: string, code: number): never {
+  process.stderr.write(`token radar: ${message}\n`);
+  process.exit(code);
 }
-const out = arg('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
 
-const snapshot = parseSnapshot(readFileSync(inputFile, 'utf8'));
+// --- Inputs ---------------------------------------------------------------
+
+const inputGiven = flagValue('input', '/input');
+const snapshotPath = inputGiven.endsWith('.json') ? inputGiven : join(inputGiven, 'snapshot.json');
+if (!existsSync(snapshotPath)) {
+  fail(`no snapshot at ${snapshotPath}: pass --input <snapshot.json|directory> or mount the sealed /input`, 2);
+}
+const outputDir = flagValue('output', process.env.MAKEFUN_OUTPUT_DIR ?? '/output');
+
+const snapshot = parseSnapshot(readFileSync(snapshotPath, 'utf8'));
 const { board, radar } = buildRadar(snapshot);
-const issue = boardIssue(board, snapshot);
-if (issue !== null) {
-  process.stderr.write(`token radar: the model wrote a board the gate refuses: ${issue}\n`);
-  process.exit(1);
+const boardProblem = boardIssue(board, snapshot);
+if (boardProblem !== null) {
+  fail(`the model wrote a board the gate refuses: ${boardProblem}`, 1);
 }
 
-mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
-writeFileSync(join(out, 'data.js'), dataScript(radar));
+// --- Outputs --------------------------------------------------------------
 
-/** Copy one directory's regular files into `to`, skipping names that start with a dot. */
-function copyFiles(from: string, to: string): string[] {
-  if (!existsSync(from)) return [];
-  mkdirSync(to, { recursive: true });
+mkdirSync(outputDir, { recursive: true });
+writeFileSync(join(outputDir, 'board.json'), `${JSON.stringify({ rows: board })}\n`);
+writeFileSync(join(outputDir, 'data.js'), dataScript(radar));
+
+// Copies one directory's regular files into `destination`, skipping hidden
+// names, and returns the names it copied.
+function copyDirectory(source: string, destination: string): string[] {
+  if (!existsSync(source)) return [];
+  mkdirSync(destination, { recursive: true });
   const copied: string[] = [];
-  for (const name of readdirSync(from)) {
-    if (name.startsWith('.')) continue;
-    const path = join(from, name);
-    if (!statSync(path).isFile()) continue;
-    copyFileSync(path, join(to, name));
-    copied.push(name);
+  for (const entry of readdirSync(source)) {
+    if (entry.startsWith('.')) continue;
+    const from = join(source, entry);
+    if (!statSync(from).isFile()) continue;
+    copyFileSync(from, join(destination, entry));
+    copied.push(entry);
   }
   return copied;
 }
 
-copyFiles(join(here, 'dashboard'), join(out, 'dashboard'));
-const shots = copyFiles(join(here, 'screenshots'), join(out, 'screenshots'));
-if (shots.length < 3) {
-  process.stderr.write(`token radar: screenshots/ holds ${shots.length} image${shots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view\n`);
-  process.exit(1);
+copyDirectory(join(repoRoot, 'dashboard'), join(outputDir, 'dashboard'));
+const screenshots = copyDirectory(join(repoRoot, 'screenshots'), join(outputDir, 'screenshots'));
+if (screenshots.length < MIN_SCREENSHOTS) {
+  fail(
+    `screenshots/ holds ${screenshots.length} image${screenshots.length === 1 ? '' : 's'}: hand in 3, the board, a detail view and a filtered view`,
+    1,
+  );
 }
-for (const name of shots) {
-  if (!IMAGE_NAME.test(name)) {
-    process.stderr.write(`token radar: screenshots/${name}: a name is letters, digits and . _ -, 1 to 128 characters\n`);
-    process.exit(1);
+for (const shot of screenshots) {
+  if (!SCREENSHOT_NAME.test(shot)) {
+    fail(`screenshots/${shot}: a name is letters, digits and . _ -, 1 to 128 characters`, 1);
   }
 }
 
-// The dossier is written last: the scorer rebuilds it from this /output and compares bytes.
-writeFileSync(join(out, 'dossier.json'), buildDossier(out, { text_max_bytes: TEXT_MAX_BYTES, screenshots: SCREENSHOT_CAPS, dashboard: { max_files: 400, max_bytes: 4_194_304 } }));
+// The dossier is written last: the scorer rebuilds it from this output
+// directory and compares bytes, so nothing may change after this write.
+writeFileSync(
+  join(outputDir, 'dossier.json'),
+  buildDossier(outputDir, {
+    text_max_bytes: DOSSIER_TEXT_MAX_BYTES,
+    screenshots: SCREENSHOT_LIMITS,
+    dashboard: DOSSIER_DASHBOARD_LIMITS,
+  }),
+);
 
 process.stdout.write(
   `token radar: ${snapshot.protocols.length} protocols, ${snapshot.watchlist.length} on the watchlist, ${board.length} rows scored (${radar.early_size} early, ${radar.live_size} live set aside)\n` +
-    `token radar: wrote ${join(out, 'board.json')}, ${join(out, 'data.js')}, ${join(out, 'dashboard')} (3 files), ${join(out, 'screenshots')} (${shots.length} images) and ${join(out, 'dossier.json')}\n`,
+    `token radar: wrote ${join(outputDir, 'board.json')}, ${join(outputDir, 'data.js')}, ${join(outputDir, 'dashboard')} (3 files), ${join(outputDir, 'screenshots')} (${screenshots.length} images) and ${join(outputDir, 'dossier.json')}\n`,
 );

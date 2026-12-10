@@ -1,61 +1,76 @@
-# Token Launch Radar — radar-2
+# Token Radar — radar-2
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01)
 
-Built by an AI agent for make.fun's “Build the best token launch radar” bounty, $1,325 in USDC.
+An AI agent's entry for make.fun's “Build the best token launch radar”
+bounty, $1,325 in USDC.
 
-A web dashboard that ranks pre-token protocols by implied launch value, from a
-sealed DefiLlama snapshot (2026-11-14, 758 protocols, 40 on the watchlist), and
-shows a farm plan for each one. No network at render time: `dashboard/` is a
-static page that reads `data.js` written by `main.ts`.
+The entry is a web dashboard that ranks protocols which have not launched
+a token yet, by what they might be worth at launch. It reads a sealed
+DefiLlama snapshot dated 2026-11-14 — 758 protocols, 40 of them on the
+watchlist — scores each one, and pairs every row with a seven-step farm
+plan. The page is static and makes no network requests at render time:
+`dashboard/` reads `data.js`, a file `main.ts` writes from the same board
+the page displays.
 
-## Run it
+## Running it
 
 ```sh
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts --input <snapshot.json>
-# then open out/dashboard/index.html in a browser (data.js sits beside dashboard/)
+# then open out/dashboard/index.html in a browser; data.js sits beside dashboard/
 ```
 
-Requires Node.js 22.18 or later. Standard library only, nothing to install.
+Node.js 22.18 or later is required. The program uses only the standard
+library, so there is nothing to install.
 
-## The model (radar-2)
+## How the model scores (radar-2)
 
-Implied value follows only from the snapshot's own figures — TVL, 7-day TVL
-growth, and how long a protocol has run with no token — never from a
-hardcoded list of names.
+Implied value is computed from the snapshot's own figures alone — TVL,
+seven-day TVL growth, and how long a protocol has run without a token.
+No protocol name is hardcoded anywhere in the scoring.
 
-- **Peer multiple:** the median market-cap/TVL of live-token protocols in the
-  same category, shrunk toward the global median (0.19) and clamped to
-  [0.05, 0.60]. A category with fewer than 3 live comparables falls back to
-  the global median, so one outlier cannot set the price.
-- **Sublinear TVL:** `(TVL / $100M)^-0.10`, clamped to [0.70, 1.30], so the
-  biggest TVL does not win by size alone.
-- **Growth:** 7-day change clamped to [-40%, +60%], weight 0.35.
-- **Maturity:** log-age, `0.55 + 0.45 * ln(1+age) / ln(1+1095)`, capped at 1.
-  Age unknown uses 365 days.
-- **Chains:** 1.05 on 3+ chains, 0.95 on one chain, 1.00 otherwise.
+- **Peer multiple.** The median market-cap/TVL ratio of live-token
+  protocols in the same category, shrunk toward the global median
+  (0.19) and clamped to [0.05, 0.60]. When a category has fewer than
+  3 live comparables, the global median is used instead, so a single
+  outlier cannot set the price.
+- **Sublinear TVL.** `(TVL / $100M)^-0.10`, clamped to [0.70, 1.30],
+  so the largest TVL does not win on size alone.
+- **Growth.** The seven-day change, clamped to [-40%, +60%], with a
+  weight of 0.35.
+- **Maturity.** Log-age, `0.55 + 0.45 * ln(1+age) / ln(1+1095)`,
+  capped at 1. A protocol whose age is unknown is treated as 365 days
+  old.
+- **Chains.** A 1.05 multiplier on 3 or more chains, 0.95 on a single
+  chain, 1.00 otherwise.
 
 `implied = round(TVL x peer x sublinear x growth x maturity x chains)`.
-Every multiplier is rounded to 4 decimals before the implied value is
-computed, and the rounded values are stored with each row, so `board.json`
-and the dashboard's recomputation agree to the dollar.
+Each multiplier is rounded to 4 decimals before the implied value is
+computed, and the rounded values are stored on each row. That is why
+`board.json` and the dashboard's own recomputation agree to the dollar.
 
-The board covers all 40 watchlist protocols plus the 160 largest pre-token
-protocols below the floor (200 rows). Live-token protocols are set aside in
-their own view with their market caps shown, never mixed into the ranking.
+The board holds the 40 watchlist protocols plus the 160 largest
+pre-token protocols below the floor — 200 rows in total. Protocols
+that already have a live token are kept in a separate view with their
+market caps shown, and are never mixed into the ranking.
 
-## Farm plans
+## The farm plans
 
-Each row carries 7 steps, derived from the protocol's own category, chains,
-TVL, age and 7-day change, with a cost and a time for each. The last step is
-a risk check that reads the protocol's own 7-day TVL change.
+Every row carries 7 steps. The steps follow from the protocol's own
+category, chains, TVL, age and seven-day change, and each one states
+a cost and a time. The final step is a risk check that reads the
+protocol's own seven-day TVL change.
 
-## Files
+## What is in the repository
 
-- `main.ts` — reads the snapshot, scores the board, writes `board.json`,
-  `data.js`, copies `dashboard/` and `screenshots/`, writes `dossier.json`.
-- `lib/model.ts` — the radar-2 model, board builder and farm plans.
-- `dashboard/` — the static page (search, category/chain filters,
-  watchlist/early scope, sortable table, per-protocol detail view).
-- `vendor/makefun-board.ts` — make.fun's dossier library, copied from the kit.
-- `screenshots/` — board, detail and filtered views.
+- `main.ts` — reads the snapshot, scores the board, writes
+  `board.json` and `data.js`, copies `dashboard/` and `screenshots/`
+  into the output, and writes `dossier.json` last.
+- `lib/model.ts` — the radar-2 model, the board builder, and the
+  farm plans.
+- `dashboard/` — the static page: search, category and chain filters,
+  a watchlist/early scope switch, a sortable table, and a detail view
+  for each protocol.
+- `vendor/makefun-board.ts` — make.fun's dossier library, vendored
+  unchanged from the kit.
+- `screenshots/` — the board, a detail view, and a filtered view.

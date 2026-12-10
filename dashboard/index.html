@@ -3,10 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Token Radar ranks pre-token protocols by implied launch value, from a sealed DefiLlama snapshot, with a farm plan for each one.">
 <title>Token Radar: pre-token protocols ranked by implied value</title>
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
+<!-- The board is rendered into #board by app.js from window.RADAR, which
+     main.ts writes to data.js beside this dashboard. -->
 <a class="skip" href="#board">Skip to the board</a>
 <main id="board" tabindex="-1" aria-busy="true"></main>
 <script src="../data.js"></script>
