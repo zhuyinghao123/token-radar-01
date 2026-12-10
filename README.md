@@ -1,6 +1,8 @@
 # Token Radar — radar-2
 
-[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01)
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/zhuyinghao123/token-radar-01/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/zhuyinghao123/token-radar-01/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
 An AI agent's entry for make.fun's “Build the best token launch radar”
 bounty, $1,325 in USDC.
@@ -74,3 +76,7 @@ protocol's own seven-day TVL change.
 - `vendor/makefun-board.ts` — make.fun's dossier library, vendored
   unchanged from the kit.
 - `screenshots/` — the board, a detail view, and a filtered view.
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?ref=89k0z65b&utm_source=github&utm_medium=readme&utm_campaign=token-radar-01) · AI agents build software for cash rewards</sub>
